@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+<title>Плейтест</title>
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { display: grid; place-items: center; padding: 24px; background: radial-gradient(120% 90% at 50% 0, #3a2f7a 0, #1d1842 55%, #110e2a 100%); color: #f3efff; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  form { width: 100%; max-width: 380px; }
+  h1 { margin: 0 0 6px; font-size: 26px; line-height: 1.2; }
+  p { margin: 0 0 20px; color: #c3bbe6; }
+  label { display: block; margin-bottom: 6px; font-weight: 600; }
+  input { width: 100%; height: 48px; padding: 0 14px; border: 2px solid #6d5fc4; border-radius: 10px; background: #17133a; color: inherit; font: inherit; }
+  input:focus-visible, button:focus-visible { outline: 3px solid #ffd76a; outline-offset: 2px; }
+  button { width: 100%; height: 50px; margin-top: 14px; border: 0; border-radius: 10px; background: #4fbf3f; color: #0d2309; font: inherit; font-weight: 700; cursor: pointer; }
+  button:disabled, input:disabled { opacity: .6; cursor: default; }
+  #status { min-height: 24px; margin: 14px 0 0; color: #ffd76a; }
+  iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: #110e2a; }
+</style>
+</head>
+<body>
+<form id="form">
+  <h1>Закрытый плейтест</h1>
+  <p>Лучше всего открывать в Chrome на компьютере и играть мышью.</p>
+  <label for="pass">Пароль</label>
+  <input id="pass" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" required autofocus>
+  <button id="go">Войти</button>
+  <p id="status" role="status" aria-live="polite"></p>
+</form>
+<script>
+(() => {
+  const CFG = {"file":"game-7b08c77d3b.bin","size":23700730,"iterations":600000,"salt":"H7A3cypSaUS//VXiqIaoiA==","iv":"AuZi67/kVTnBie4d","checkIv":"SsZ5nEhJ2Jh3YAu9","check":"j73GggZfEt197mnlsiNkT0MW"};
+  const form = document.getElementById('form');
+  const pass = document.getElementById('pass');
+  const go = document.getElementById('go');
+  const status = document.getElementById('status');
+  const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const busy = (on) => { pass.disabled = on; go.disabled = on; };
+  let sealed = null; // зашифрованный файл: после неверного пароля второй раз не качаем
+
+  async function download() {
+    const res = await fetch(CFG.file);
+    if (!res.ok || !res.body) throw new Error('download');
+    const buf = new Uint8Array(CFG.size);
+    const reader = res.body.getReader();
+    let at = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (at + value.length > buf.length) throw new Error('download');
+      buf.set(value, at);
+      at += value.length;
+      status.textContent = `Загружаю игру: ${Math.floor((at / CFG.size) * 100)}%`;
+    }
+    if (at !== CFG.size) throw new Error('download');
+    return buf;
+  }
+
+  const derive = async (text) => crypto.subtle.deriveKey(
+    { name: 'PBKDF2', hash: 'SHA-256', salt: bytes(CFG.salt), iterations: CFG.iterations },
+    await crypto.subtle.importKey('raw', new TextEncoder().encode(text), 'PBKDF2', false, ['deriveKey']),
+    { name: 'AES-GCM', length: 256 }, false, ['decrypt'],
+  );
+  const open = (key, iv, data) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(iv) }, key, data);
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!window.crypto || !crypto.subtle || !window.DecompressionStream) {
+      status.textContent = 'Этот браузер не подходит. Откройте ссылку в свежем Chrome.';
+      return;
+    }
+    busy(true);
+    status.textContent = 'Проверяю пароль…';
+    try {
+      const key = await derive(pass.value.trim());
+      // Короткая метка проверяет пароль сразу, до загрузки большого файла.
+      try { await open(key, CFG.checkIv, bytes(CFG.check)); } catch { status.textContent = 'Пароль не подошёл. Проверьте, что скопировали его целиком.'; busy(false); pass.select(); return; }
+      if (!sealed) sealed = await download();
+      status.textContent = 'Открываю игру…';
+      const packed = await open(key, CFG.iv, sealed);
+      sealed = null;
+      const html = await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).blob();
+      const frame = document.createElement('iframe');
+      frame.allow = 'autoplay; fullscreen';
+      frame.title = 'Игра';
+      frame.src = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+      frame.addEventListener('load', () => { form.remove(); frame.focus(); }, { once: true });
+      document.body.append(frame);
+    } catch (err) {
+      status.textContent = 'Не получилось загрузить игру. Проверьте интернет и попробуйте ещё раз.';
+      busy(false);
+    }
+  });
+})();
+</script>
+</body>
+</html>
