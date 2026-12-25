@@ -20,13 +20,13 @@
   button { width: 100%; height: 50px; margin-top: 14px; border: 0; border-radius: 10px; background: #4fbf3f; color: #0d2309; font: inherit; font-weight: 700; cursor: pointer; }
   button:disabled, input:disabled { opacity: .6; cursor: default; }
   #status { min-height: 24px; margin: 14px 0 0; color: #ffd76a; }
-  .auto > :not(h1, #status) { display: none; }
+  .auto > :not(h1, #status), .free > :is(p:not(#status), label, input) { display: none; }
   iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: #110e2a; }
 </style>
 </head>
 <body>
 <form id="form">
-  <h1>Закрытый плейтест</h1>
+  <h1>Плейтест</h1>
   <p>Лучше всего открывать в Chrome на компьютере и играть мышью.</p>
   <label for="pass">Пароль</label>
   <input id="pass" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" required autofocus>
@@ -35,7 +35,7 @@
 </form>
 <script>
 (() => {
-  const CFG = {"file":"game-7b08c77d3b.bin","size":23700730,"iterations":600000,"salt":"H7A3cypSaUS//VXiqIaoiA==","iv":"AuZi67/kVTnBie4d","checkIv":"SsZ5nEhJ2Jh3YAu9","check":"j73GggZfEt197mnlsiNkT0MW"};
+  const CFG = {"file":"game-cd3ff29ef0.bin","size":23700714,"open":true};
   const form = document.getElementById('form');
   const pass = document.getElementById('pass');
   const go = document.getElementById('go');
@@ -70,7 +70,7 @@
   );
   const open = (key, iv, data) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(iv) }, key, data);
 
-  // Вход: text — пароль из поля или ключ из ссылки; auto — человек ничего не вводил, поля спрятаны.
+  // Вход: CFG.open — версия без пароля, файл только сжат. Иначе text — пароль из поля или ключ из ссылки; auto — человек ничего не вводил, поля спрятаны.
   async function enter(text, auto) {
     form.classList.toggle('auto', auto);
     if (!window.crypto || !crypto.subtle || !window.DecompressionStream) {
@@ -80,9 +80,9 @@
     busy(true);
     status.textContent = auto ? 'Открываю…' : 'Проверяю пароль…';
     try {
-      const key = await derive(text);
+      const key = CFG.open ? null : await derive(text);
       // Короткая метка проверяет пароль сразу, до загрузки большого файла.
-      try { await open(key, CFG.checkIv, bytes(CFG.check)); } catch {
+      try { if (!CFG.open) await open(key, CFG.checkIv, bytes(CFG.check)); } catch {
         form.classList.remove('auto');
         sessionStorage.removeItem(KEEP);
         status.textContent = auto ? 'Ссылка не подошла: она устарела или скопирована не целиком. Попросите новую или введите пароль.' : 'Пароль не подошёл. Проверьте, что скопировали его целиком.';
@@ -90,10 +90,10 @@
         pass.select();
         return;
       }
-      sessionStorage.setItem(KEEP, text);
+      if (!CFG.open) sessionStorage.setItem(KEEP, text);
       if (!sealed) sealed = await download();
       status.textContent = 'Открываю игру…';
-      const packed = await open(key, CFG.iv, sealed);
+      const packed = CFG.open ? sealed : await open(key, CFG.iv, sealed);
       sealed = null;
       const html = await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).blob();
       const frame = document.createElement('iframe');
@@ -118,10 +118,15 @@
     if (location.hash) history.replaceState(null, '', location.pathname + location.search);
     return key;
   }
-  form.addEventListener('submit', (e) => { e.preventDefault(); enter(pass.value.trim(), false); });
+  if (CFG.open) {
+    form.classList.add('free');
+    pass.required = false;
+    go.textContent = 'Повторить'; // видна только после сбоя загрузки
+  }
+  form.addEventListener('submit', (e) => { e.preventDefault(); enter(pass.value.trim(), Boolean(CFG.open)); });
   window.addEventListener('hashchange', () => { const key = fromLink(); if (key && !go.disabled) enter(key, true); });
   const key = fromLink() || sessionStorage.getItem(KEEP);
-  if (key) enter(key, true);
+  if (key || CFG.open) enter(key || '', true);
 })();
 </script>
 </body>
