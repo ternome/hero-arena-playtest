@@ -20,6 +20,7 @@
   button { width: 100%; height: 50px; margin-top: 14px; border: 0; border-radius: 10px; background: #4fbf3f; color: #0d2309; font: inherit; font-weight: 700; cursor: pointer; }
   button:disabled, input:disabled { opacity: .6; cursor: default; }
   #status { min-height: 24px; margin: 14px 0 0; color: #ffd76a; }
+  .auto > :not(h1, #status) { display: none; }
   iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: #110e2a; }
 </style>
 </head>
@@ -40,6 +41,7 @@
   const go = document.getElementById('go');
   const status = document.getElementById('status');
   const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const KEEP = 'playtest-key'; // чтобы обновление страницы не просило вход заново, живёт до закрытия вкладки
   const busy = (on) => { pass.disabled = on; go.disabled = on; };
   let sealed = null; // зашифрованный файл: после неверного пароля второй раз не качаем
 
@@ -68,18 +70,27 @@
   );
   const open = (key, iv, data) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(iv) }, key, data);
 
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
+  // Вход: text — пароль из поля или ключ из ссылки; auto — человек ничего не вводил, поля спрятаны.
+  async function enter(text, auto) {
+    form.classList.toggle('auto', auto);
     if (!window.crypto || !crypto.subtle || !window.DecompressionStream) {
       status.textContent = 'Этот браузер не подходит. Откройте ссылку в свежем Chrome.';
       return;
     }
     busy(true);
-    status.textContent = 'Проверяю пароль…';
+    status.textContent = auto ? 'Открываю…' : 'Проверяю пароль…';
     try {
-      const key = await derive(pass.value.trim());
+      const key = await derive(text);
       // Короткая метка проверяет пароль сразу, до загрузки большого файла.
-      try { await open(key, CFG.checkIv, bytes(CFG.check)); } catch { status.textContent = 'Пароль не подошёл. Проверьте, что скопировали его целиком.'; busy(false); pass.select(); return; }
+      try { await open(key, CFG.checkIv, bytes(CFG.check)); } catch {
+        form.classList.remove('auto');
+        sessionStorage.removeItem(KEEP);
+        status.textContent = auto ? 'Ссылка не подошла: она устарела или скопирована не целиком. Попросите новую или введите пароль.' : 'Пароль не подошёл. Проверьте, что скопировали его целиком.';
+        busy(false);
+        pass.select();
+        return;
+      }
+      sessionStorage.setItem(KEEP, text);
       if (!sealed) sealed = await download();
       status.textContent = 'Открываю игру…';
       const packed = await open(key, CFG.iv, sealed);
@@ -93,9 +104,24 @@
       document.body.append(frame);
     } catch (err) {
       status.textContent = 'Не получилось загрузить игру. Проверьте интернет и попробуйте ещё раз.';
+      form.classList.remove('auto');
+      pass.value = text; // ключ уже проверен: повторить можно одной кнопкой
       busy(false);
     }
-  });
+  }
+
+  // Ключ в ссылке стоит после # — в запросы к серверу эта часть адреса не попадает.
+  // Из адресной строки он сразу убирается, чтобы не остаться на записи экрана.
+  function fromLink() {
+    let key = '';
+    try { key = decodeURIComponent(location.hash.slice(1)).trim(); } catch { key = location.hash.slice(1); }
+    if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+    return key;
+  }
+  form.addEventListener('submit', (e) => { e.preventDefault(); enter(pass.value.trim(), false); });
+  window.addEventListener('hashchange', () => { const key = fromLink(); if (key && !go.disabled) enter(key, true); });
+  const key = fromLink() || sessionStorage.getItem(KEEP);
+  if (key) enter(key, true);
 })();
 </script>
 </body>
